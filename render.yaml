@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: sabor-chapada
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24.24.0"
+      - key: ADMIN_PASSWORD
+        generateValue: true
