@@ -24,6 +24,7 @@ const cache = globalThis as unknown as {
   dbPool?: pg.Pool;
   dbSqlite?: Promise<DatabaseSync>;
   dbReady?: Promise<void>;
+  dbSeeded?: Promise<void>;
 };
 
 function pgPool(): pg.Pool {
@@ -97,11 +98,9 @@ function rewriteSqlite(text: string, params: unknown[]): { sql: string; params: 
     .replace(/\(created_at at time zone 'America\/Bahia'\)::date/g, "date(created_at, '-3 hours')")
     .replace(/\(now\(\) at time zone 'America\/Bahia'\)::date/g, "date('now', '-3 hours')")
     .replace(/now\(\) - interval '2 minutes'/g, "datetime('now', '-2 minutes')")
-    .replace(/\bnow\(\)/g, "datetime('now')")
-    .replace(/::jsonb/g, "")
-    .replace(/::boolean/g, "")
-    .replace(/::text/g, "")
-    .replace(/::date/g, "");
+    .replace(/now\(\) - interval '15 minutes'/g, "datetime('now', '-15 minutes')")
+    .replace(/now\(\) - interval '2 days'/g, "datetime('now', '-2 days')")
+    .replace(/\bnow\(\)/g, "datetime('now')");
 
   const expanded: unknown[] = [];
   sql = sql.replace(/=\s*any\(\$(\d+)::int\[\]\)/gi, (_match, rawIndex: string) => {
@@ -114,6 +113,13 @@ function rewriteSqlite(text: string, params: unknown[]): { sql: string; params: 
     });
     return `in (${placeholders.join(", ")})`;
   });
+
+  sql = sql
+    .replace(/::jsonb/g, "")
+    .replace(/::boolean/g, "")
+    .replace(/::int/g, "")
+    .replace(/::text/g, "")
+    .replace(/::date/g, "");
 
   const ordered: unknown[] = [...expanded];
   sql = sql.replace(/\$(\d+)/g, (_match, rawIndex: string) => {
@@ -175,7 +181,7 @@ async function sqliteDb(): Promise<DatabaseSync> {
   return cache.dbSqlite;
 }
 
-async function ensureReady(): Promise<void> {
+async function ensureMigrated(): Promise<void> {
   if (databaseUrl === "") {
     await sqliteDb();
     return;
@@ -187,12 +193,30 @@ async function ensureReady(): Promise<void> {
   await cache.dbReady;
 }
 
-export async function sql<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
-  await ensureReady();
+async function ensureReady(): Promise<void> {
+  await ensureMigrated();
+  cache.dbSeeded ??= import("./seed").then((mod) => mod.seedPlatform()).catch((error: unknown) => {
+    cache.dbSeeded = undefined;
+    throw error;
+  });
+  await cache.dbSeeded;
+}
+
+async function runQuery<T>(text: string, params: unknown[]): Promise<T[]> {
   if (databaseUrl !== "") {
     return (await pgPool().query(text, params)).rows as T[];
   }
   return sqliteQuery<T>(await sqliteDb(), text, params);
+}
+
+export async function sqlNoSeed<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
+  await ensureMigrated();
+  return runQuery<T>(text, params);
+}
+
+export async function sql<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
+  await ensureReady();
+  return runQuery<T>(text, params);
 }
 
 export async function withTransaction<T>(fn: (client: SqlClient) => Promise<T>): Promise<T> {

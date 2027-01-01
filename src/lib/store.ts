@@ -1,8 +1,11 @@
 import { sql } from "./db";
 import { hoursLabel, isWithinHours } from "./hours";
-import type { Hours, MenuCategory, MenuGroup, MenuItem, StoreSettings } from "./types";
+import type { Hours, MenuCategory, MenuGroup, MenuItem, StoreKind, StoreSettings } from "./types";
 
-type SettingsRow = {
+type StoreRow = {
+  id: number;
+  slug: string;
+  kind: StoreKind;
   name: string;
   tagline: string;
   logo_url: string;
@@ -13,11 +16,15 @@ type SettingsRow = {
   phone: string;
   address: string;
   city: string;
+  instagram: string;
   delivery_fee_cents: number;
   min_order_cents: number;
   is_open: boolean;
   hours: Hours | string;
+  hours_note: string;
   pix_key: string;
+  slot_minutes: number;
+  active: boolean;
 };
 
 function parseHours(value: Hours | string): Hours {
@@ -31,10 +38,13 @@ function parseHours(value: Hours | string): Hours {
   return value ?? {};
 }
 
-export function mapSettings(row: SettingsRow): StoreSettings {
+export function mapSettings(row: StoreRow): StoreSettings {
   const hours = parseHours(row.hours);
   const within = isWithinHours(hours);
   return {
+    id: row.id,
+    slug: row.slug,
+    kind: row.kind,
     name: row.name,
     tagline: row.tagline,
     logoUrl: row.logo_url,
@@ -45,28 +55,47 @@ export function mapSettings(row: SettingsRow): StoreSettings {
     phone: row.phone,
     address: row.address,
     city: row.city,
+    instagram: row.instagram ?? "",
     deliveryFeeCents: Number(row.delivery_fee_cents),
     minOrderCents: Number(row.min_order_cents),
     isOpen: row.is_open,
     hours,
+    hoursNote: row.hours_note ?? "",
     pixKey: row.pix_key,
+    slotMinutes: Number(row.slot_minutes || 30),
     openNow: row.is_open && within,
-    hoursLabel: hoursLabel(hours),
+    hoursLabel: row.hours_note?.trim() ? row.hours_note : hoursLabel(hours),
   };
 }
 
-export async function getSettings(): Promise<StoreSettings> {
-  const rows = await sql<SettingsRow>("select * from store_settings where id = 1");
-  if (!rows[0]) throw new Error("Loja ainda não configurada");
-  return mapSettings(rows[0]);
+export async function listStores(): Promise<StoreSettings[]> {
+  const rows = await sql<StoreRow>("select * from stores where active = true order by name");
+  return rows.map(mapSettings);
 }
 
-export async function getMenu(includeUnavailable = false): Promise<MenuCategory[]> {
+export async function getStoreBySlug(slug: string): Promise<StoreSettings | null> {
+  if (!/^[a-z0-9-]{2,60}$/.test(slug)) return null;
+  const rows = await sql<StoreRow>("select * from stores where slug = $1 and active = true", [slug]);
+  return rows[0] ? mapSettings(rows[0]) : null;
+}
+
+export async function getStoreById(id: number): Promise<StoreSettings | null> {
+  const rows = await sql<StoreRow>("select * from stores where id = $1", [id]);
+  return rows[0] ? mapSettings(rows[0]) : null;
+}
+
+export async function getSettings(slug = "sabor-da-chapada"): Promise<StoreSettings> {
+  const store = await getStoreBySlug(slug);
+  if (!store) throw new Error("Loja ainda não configurada");
+  return store;
+}
+
+export async function getMenu(storeId: number, includeUnavailable = false): Promise<MenuCategory[]> {
   const categories = await sql<{ id: number; name: string }>(
     `select id, name from categories
-     where ($1::boolean or active = true)
+     where store_id = $1 and ($2::boolean or active = true)
      order by sort_order, id`,
-    [includeUnavailable],
+    [storeId, includeUnavailable],
   );
   const items = await sql<{
     id: number;
@@ -79,9 +108,9 @@ export async function getMenu(includeUnavailable = false): Promise<MenuCategory[
   }>(
     `select id, category_id, name, description, price_cents, photo_url, available
      from items
-     where ($1::boolean or available = true)
+     where store_id = $1 and ($2::boolean or available = true)
      order by sort_order, id`,
-    [includeUnavailable],
+    [storeId, includeUnavailable],
   );
   const groups = await sql<{
     id: number;
@@ -90,7 +119,14 @@ export async function getMenu(includeUnavailable = false): Promise<MenuCategory[
     required: boolean;
     min_select: number;
     max_select: number;
-  }>("select id, item_id, name, required, min_select, max_select from option_groups order by sort_order, id");
+  }>(
+    `select g.id, g.item_id, g.name, g.required, g.min_select, g.max_select
+     from option_groups g
+     join items i on i.id = g.item_id
+     where i.store_id = $1
+     order by g.sort_order, g.id`,
+    [storeId],
+  );
   const options = await sql<{
     id: number;
     group_id: number;
@@ -98,10 +134,13 @@ export async function getMenu(includeUnavailable = false): Promise<MenuCategory[
     price_cents: number;
     available: boolean;
   }>(
-    `select id, group_id, name, price_cents, available from options
-     where ($1::boolean or available = true)
-     order by sort_order, id`,
-    [includeUnavailable],
+    `select o.id, o.group_id, o.name, o.price_cents, o.available
+     from options o
+     join option_groups g on g.id = o.group_id
+     join items i on i.id = g.item_id
+     where i.store_id = $1 and ($2::boolean or o.available = true)
+     order by o.sort_order, o.id`,
+    [storeId, includeUnavailable],
   );
 
   const optionsByGroup = new Map<number, MenuGroup["options"]>();

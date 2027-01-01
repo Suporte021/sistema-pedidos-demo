@@ -1,18 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { csrfFetch } from "@/lib/client-csrf";
 import { formatBRL } from "@/lib/money";
 import type { CartLine, MenuCategory, MenuItem, StoreSettings } from "@/lib/types";
 
 type MenuResponse = { store: StoreSettings; categories: MenuCategory[] };
 
-const CART_KEY = "sabor-cart";
-
 function lineKey(itemId: number, optionIds: number[], observation: string) {
   return `${itemId}:${[...optionIds].sort((a, b) => a - b).join(",")}:${observation}`;
 }
 
-export function StoreApp() {
+export function StoreApp({ slug = "sabor-da-chapada" }: { slug?: string }) {
+  const router = useRouter();
+  const cartKey = `cart-${slug}`;
   const [data, setData] = useState<MenuResponse | null>(null);
   const [error, setError] = useState("");
   const [active, setActive] = useState<number | null>(null);
@@ -22,11 +24,11 @@ export function StoreApp() {
   const [cart, setCart] = useState<CartLine[]>([]);
 
   useEffect(() => {
-    const saved = localStorage.getItem(CART_KEY);
+    const saved = localStorage.getItem(cartKey);
     if (saved) {
       try { setCart(JSON.parse(saved) as CartLine[]); } catch { /* ignore broken cart */ }
     }
-    fetch("/api/menu")
+    fetch(`/api/loja/${slug}/catalog`)
       .then(async (res) => {
         if (!res.ok) throw new Error("Não foi possível abrir o cardápio.");
         return res.json() as Promise<MenuResponse>;
@@ -42,11 +44,11 @@ export function StoreApp() {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
-  }, []);
+  }, [slug, cartKey]);
 
   useEffect(() => {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
-  }, [cart]);
+    localStorage.setItem(cartKey, JSON.stringify(cart));
+  }, [cart, cartKey]);
 
   const subtotal = cart.reduce((sum, line) => sum + line.unitPriceCents * line.quantity, 0);
   const count = cart.reduce((sum, line) => sum + line.quantity, 0);
@@ -143,6 +145,7 @@ export function StoreApp() {
 
       {cartOpen && (
         <CartSheet
+          slug={slug}
           store={store}
           cart={cart}
           checkout={checkout}
@@ -152,8 +155,8 @@ export function StoreApp() {
           onChange={setCart}
           onOrdered={(token) => {
             setCart([]);
-            localStorage.removeItem(CART_KEY);
-            window.location.href = `/pedido/${token}`;
+            localStorage.removeItem(`cart-${slug}`);
+            router.push(`/loja/${slug}/pedido/${token}`);
           }}
         />
       )}
@@ -248,8 +251,9 @@ function ItemSheet({ item, onClose, onAdd }: { item: MenuItem; onClose: () => vo
 }
 
 function CartSheet({
-  store, cart, checkout, onCheckout, onBack, onClose, onChange, onOrdered,
+  slug, store, cart, checkout, onCheckout, onBack, onClose, onChange, onOrdered,
 }: {
+  slug: string;
   store: StoreSettings;
   cart: CartLine[];
   checkout: boolean;
@@ -290,7 +294,7 @@ function CartSheet({
             </button>
           </>
         ) : (
-          <CheckoutForm store={store} cart={cart} subtotal={subtotal} onBack={onBack} onOrdered={onOrdered} />
+          <CheckoutForm slug={slug} store={store} cart={cart} subtotal={subtotal} onBack={onBack} onOrdered={onOrdered} />
         )}
       </div>
     </>
@@ -298,8 +302,9 @@ function CartSheet({
 }
 
 function CheckoutForm({
-  store, cart, subtotal, onBack, onOrdered,
+  slug, store, cart, subtotal, onBack, onOrdered,
 }: {
+  slug: string;
   store: StoreSettings;
   cart: CartLine[];
   subtotal: number;
@@ -328,9 +333,8 @@ function CheckoutForm({
     setError("");
     setSending(true);
     try {
-      const res = await fetch("/api/orders", {
+      const res = await csrfFetch(`/api/loja/${slug}/orders`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           customerName: name,
           customerPhone: phone,

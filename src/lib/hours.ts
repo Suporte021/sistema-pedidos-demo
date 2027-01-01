@@ -31,14 +31,22 @@ export function isWithinHours(hours: Hours, date = new Date()): boolean {
   const open = toMinutes(today.open);
   const close = toMinutes(today.close);
   if (open === null || close === null) return false;
-  if (close > open) return now.minutes >= open && now.minutes < close;
-  return now.minutes >= open || now.minutes < close;
+  const inFirst = close > open ? now.minutes >= open && now.minutes < close : now.minutes >= open || now.minutes < close;
+  if (inFirst) return true;
+  const open2 = toMinutes(today.open2);
+  const close2 = toMinutes(today.close2);
+  if (open2 === null || close2 === null) return false;
+  if (close2 > open2) return now.minutes >= open2 && now.minutes < close2;
+  return now.minutes >= open2 || now.minutes < close2;
 }
 
 export function hoursLabel(hours: Hours, date = new Date()): string {
   const now = bahiaNow(date);
   const today = hours[String(now.day)];
   if (!today || today.closed) return `Fechado ${DAY_NAMES[now.day]}`;
+  if (today.open && today.close && today.open2 && today.close2) {
+    return `Hoje, ${today.open} às ${today.close} e ${today.open2} às ${today.close2}`;
+  }
   if (today.open && today.close) return `Hoje, ${today.open} às ${today.close}`;
   return "Horário não informado";
 }

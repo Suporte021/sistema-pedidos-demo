@@ -11,3 +11,17 @@ services:
         value: "24.24.0"
       - key: ADMIN_PASSWORD
         generateValue: true
+      - key: SUPER_ADMIN_USER
+        value: admin
+      - key: SUPER_ADMIN_PASSWORD
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:pedidos@plataforma.local
+      - key: DATABASE_URL
+        sync: false

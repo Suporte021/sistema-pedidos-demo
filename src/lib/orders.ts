@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { sql, withTransaction } from "./db";
 import { formatBRL } from "./money";
 import { formatBrazilPhone, normalizeBrazilPhone, whatsappLink } from "./phone";
-import { getSettings } from "./store";
+import { getStoreById } from "./store";
+import type { StoreSettings } from "./types";
 import type { CartOption, OrderStatus, PublicOrder } from "./types";
 import { STATUS_LABEL } from "./types";
 
@@ -42,8 +43,7 @@ function parseChangeCents(value: string): number | null {
   return Math.round(amount * 100);
 }
 
-export async function placeOrder(input: CheckoutInput): Promise<{ token: string; number: number }> {
-  const store = await getSettings();
+export async function placeOrder(store: StoreSettings, input: CheckoutInput): Promise<{ token: string; number: number }> {
   if (!store.openNow) {
     throw new Error("A loja está fechada agora. Volte no horário de funcionamento.");
   }
@@ -111,7 +111,7 @@ export async function placeOrder(input: CheckoutInput): Promise<{ token: string;
       name: string;
       price_cents: number;
       available: boolean;
-    }>("select id, name, price_cents, available from items where id = $1", [itemId]);
+    }>("select id, name, price_cents, available from items where id = $1 and store_id = $2", [itemId, store.id]);
     const item = items[0];
     if (!item || !item.available) throw new Error("Um item do carrinho não está mais disponível.");
 
@@ -188,8 +188,8 @@ export async function placeOrder(input: CheckoutInput): Promise<{ token: string;
 
   const recent = await sql<{ count: string }>(
     `select count(*)::text as count from orders
-     where customer_phone = $1 and created_at > now() - interval '2 minutes'`,
-    [phone],
+     where store_id = $1 and customer_phone = $2 and created_at > now() - interval '2 minutes'`,
+    [store.id, phone],
   );
   if (Number(recent[0]?.count ?? 0) >= 4) {
     throw new Error("Muitos pedidos seguidos. Espere um instante e tente de novo.");
@@ -200,18 +200,20 @@ export async function placeOrder(input: CheckoutInput): Promise<{ token: string;
 
   const created = await withTransaction(async (client) => {
     const next = await client.query<{ number: number }>(
-      "select coalesce(max(number), 1000) + 1 as number from orders",
+      "select coalesce(max(number), 1000) + 1 as number from orders where store_id = $1",
+      [store.id],
     );
     const orderNumber = Number(next.rows[0]?.number ?? 1001);
     const inserted = await client.query<{ id: number; number: number }>(
       `insert into orders (
-        number, public_token, customer_name, customer_phone, fulfillment,
+        store_id, number, public_token, customer_name, customer_phone, fulfillment,
         street, number_addr, neighborhood, complement, reference,
         payment_method, needs_change, change_for_cents, notes,
         subtotal_cents, delivery_fee_cents, total_cents
-      ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+      ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
       returning id, number`,
       [
+        store.id,
         orderNumber,
         token,
         customerName,
@@ -257,6 +259,7 @@ export async function placeOrder(input: CheckoutInput): Promise<{ token: string;
 
 type OrderRow = {
   id: number;
+  store_id: number;
   number: number;
   public_token: string;
   status: OrderStatus;
@@ -333,16 +336,18 @@ export function orderWhatsappText(order: OrderRow, items: ItemRow[], storeName: 
   return lines.join("\n");
 }
 
-export async function getPublicOrder(token: string): Promise<PublicOrder | null> {
+export async function getPublicOrder(token: string, slug?: string): Promise<(PublicOrder & { storeSlug: string; storeName: string }) | null> {
   if (!/^[a-f0-9]{32}$/.test(token)) return null;
   const orders = await sql<OrderRow>("select * from orders where public_token = $1", [token]);
   const order = orders[0];
   if (!order) return null;
+  const store = await getStoreById(order.store_id);
+  if (!store) return null;
+  if (slug && store.slug !== slug) return null;
   const items = await sql<ItemRow>(
     "select order_id, name, quantity, options_json, observation, line_total_cents from order_items where order_id = $1 order by id",
     [order.id],
   );
-  const store = await getSettings();
   return {
     number: order.number,
     token: order.public_token,
@@ -361,7 +366,9 @@ export async function getPublicOrder(token: string): Promise<PublicOrder | null>
       observation: item.observation,
       lineTotalCents: Number(item.line_total_cents),
     })),
-    whatsappUrl: whatsappLink(store.whatsapp, orderWhatsappText(order, items, store.name)),
+    whatsappUrl: store.whatsapp ? whatsappLink(store.whatsapp, orderWhatsappText(order, items, store.name)) : "",
+    storeSlug: store.slug,
+    storeName: store.name,
   };
 }
 
@@ -380,15 +387,16 @@ export type AdminOrder = PublicOrder & {
   paymentCode: string;
 };
 
-export async function listAdminOrders(): Promise<AdminOrder[]> {
-  const orders = await sql<OrderRow>("select * from orders order by created_at desc limit 200");
+export async function listAdminOrders(storeId: number): Promise<AdminOrder[]> {
+  const orders = await sql<OrderRow>("select * from orders where store_id = $1 order by created_at desc limit 200", [storeId]);
   if (orders.length === 0) return [];
   const ids = orders.map((order) => order.id);
   const items = await sql<ItemRow>(
     "select order_id, name, quantity, options_json, observation, line_total_cents from order_items where order_id = any($1::int[]) order by id",
     [ids],
   );
-  const store = await getSettings();
+  const store = await getStoreById(storeId);
+  if (!store) return [];
   return orders.map((order) => {
     const orderItems = items.filter((item) => item.order_id === order.id);
     return {

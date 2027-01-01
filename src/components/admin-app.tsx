@@ -1,9 +1,10 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { csrfFetch } from "@/lib/client-csrf";
 import { formatBRL, parseMoneyToCents } from "@/lib/money";
 import { formatBrazilPhone } from "@/lib/phone";
-import { STATUS_LABEL, type Hours, type MenuCategory, type OrderStatus, type StoreSettings } from "@/lib/types";
+import { APPOINTMENT_LABEL, RESERVATION_LABEL, STATUS_LABEL, type Hours, type MenuCategory, type OrderStatus, type Professional, type RoomType, type ServiceItem, type StoreSettings } from "@/lib/types";
 
 type AdminOrder = {
   id: number;
@@ -34,15 +35,16 @@ const NEXT: Partial<Record<OrderStatus, OrderStatus>> = {
   saiu_para_entrega: "entregue",
 };
 
-export function AdminApp() {
+export function AdminApp({ slug }: { slug: string }) {
   const [ready, setReady] = useState(false);
   const [authed, setAuthed] = useState(false);
   const [localDemo, setLocalDemo] = useState(false);
+  const [user, setUser] = useState("dono");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
 
   useEffect(() => {
-    fetch("/api/admin/session")
+    fetch(`/api/admin/session?slug=${encodeURIComponent(slug)}`)
       .then((res) => res.json())
       .then((payload: { authenticated: boolean; localDemo: boolean }) => {
         setAuthed(payload.authenticated);
@@ -51,15 +53,14 @@ export function AdminApp() {
       })
       .catch(() => setReady(true));
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
-  }, []);
+  }, [slug]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
     setLoginError("");
-    const res = await fetch("/api/admin/login", {
+    const res = await csrfFetch("/api/admin/login", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ password, user, slug, role: "store" }),
     });
     const payload = await res.json() as { error?: string };
     if (!res.ok) {
@@ -76,9 +77,13 @@ export function AdminApp() {
       <main className="login-box">
         <div className="panel">
           <h1>Painel da loja</h1>
-          <p className="muted">Entre com a senha do responsável para ver os pedidos.</p>
-          {localDemo && <p className="banner">Neste computador de teste, a senha local é <strong>sabor-local</strong>. No site publicado, use a senha gerada no cartão de segredos.</p>}
+          <p className="muted">Entre com o usuário e a senha desta loja.</p>
+          {localDemo && <p className="banner">Neste computador de teste, o usuário é <strong>dono</strong> e a senha é <strong>{slug === "sabor-da-chapada" ? "sabor-local" : "loja-local"}</strong>.</p>}
           <form onSubmit={login}>
+            <label className="field">
+              <span>Usuário</span>
+              <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" />
+            </label>
             <label className="field">
               <span>Senha</span>
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
@@ -91,10 +96,11 @@ export function AdminApp() {
     );
   }
 
-  return <AdminHome onLogout={() => setAuthed(false)} />;
+  return <AdminHome slug={slug} onLogout={() => setAuthed(false)} />;
 }
 
-function AdminHome({ onLogout }: { onLogout: () => void }) {
+function AdminHome({ slug, onLogout }: { slug: string; onLogout: () => void }) {
+  const [store, setStore] = useState<StoreSettings | null>(null);
   const [tab, setTab] = useState<Tab>("pedidos");
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [today, setToday] = useState({ orders: 0, revenueCents: 0 });
@@ -102,8 +108,16 @@ function AdminHome({ onLogout }: { onLogout: () => void }) {
   const [alertOn, setAlertOn] = useState(false);
   const known = useRef<Set<number> | null>(null);
 
+  function announce(order: AdminOrder) {
+    const audio = new Audio("/notify.wav");
+    audio.play().catch(() => undefined);
+    if (Notification.permission === "granted") {
+      new Notification(`Novo pedido #${order.number}`, { body: `${order.customerName} · ${formatBRL(order.totalCents)}`, icon: "/icon-192.png" });
+    }
+  }
+
   async function loadOrders() {
-    const res = await fetch("/api/admin/orders");
+    const res = await fetch(`/api/loja/${slug}/admin/orders`);
     if (res.status === 401) {
       onLogout();
       return;
@@ -121,42 +135,44 @@ function AdminHome({ onLogout }: { onLogout: () => void }) {
   }
 
   useEffect(() => {
+    fetch(`/api/loja/${slug}/admin/settings`).then((res) => res.json()).then(setStore).catch(() => undefined);
+  }, [slug]);
+
+  useEffect(() => {
+    if (store && store.kind !== "delivery") return;
     loadOrders().catch(() => undefined);
     const timer = window.setInterval(() => { loadOrders().catch(() => undefined); }, 4000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function announce(order: AdminOrder) {
-    const audio = new Audio("/notify.wav");
-    audio.play().catch(() => undefined);
-    if (Notification.permission === "granted") {
-      new Notification(`Novo pedido #${order.number}`, { body: `${order.customerName} · ${formatBRL(order.totalCents)}`, icon: "/icon-192.png" });
-    }
-  }
+  }, [slug, store?.kind]);
 
   async function enableAlerts() {
-    setAlertOn(true);
-    if ("Notification" in window) await Notification.requestPermission();
+    if ("Notification" in window) {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setAlertOn(false);
+        return;
+      }
+    }
     const reg = await navigator.serviceWorker.ready;
-    const keyRes = await fetch("/api/admin/push");
+    const keyRes = await fetch(`/api/loja/${slug}/admin/push`);
     if (!keyRes.ok) return;
-    const { publicKey } = await keyRes.json() as { publicKey: string };
+    const { publicKey } = await keyRes.json() as { publicKey: string | null };
+    if (!publicKey) return;
     const sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(publicKey),
     });
-    await fetch("/api/admin/push", {
+    const saved = await csrfFetch(`/api/loja/${slug}/admin/push`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
       body: JSON.stringify(sub.toJSON()),
     });
+    setAlertOn(saved.ok);
   }
 
   async function updateOrder(id: number, body: { status?: OrderStatus; paid?: boolean }) {
-    await fetch(`/api/admin/orders/${id}`, {
+    await csrfFetch(`/api/loja/${slug}/admin/orders/${id}`, {
       method: "PATCH",
-      headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
     await loadOrders();
@@ -167,15 +183,17 @@ function AdminHome({ onLogout }: { onLogout: () => void }) {
       <div className="row-actions" style={{ justifyContent: "space-between" }}>
         <div>
           <h1>Painel</h1>
-          <p className="muted">Pedidos ao vivo, cardápio e dados da loja.</p>
+          <p className="muted">{store?.kind === "reservations" ? "Reservas ao vivo, quartos e dados da pousada." : store?.kind === "appointments" ? "Agendamentos ao vivo, serviços e dados da loja." : "Pedidos ao vivo, cardápio e dados da loja."}</p>
         </div>
-        <button className="ghost" onClick={async () => { await fetch("/api/admin/logout", { method: "POST" }); onLogout(); }}>Sair</button>
+        <button className="ghost" onClick={async () => { await csrfFetch("/api/admin/logout", { method: "POST" }); onLogout(); }}>Sair</button>
       </div>
 
-      <div className="stats">
-        <div className="stat"><span className="muted">Pedidos hoje</span><strong>{today.orders}</strong></div>
-        <div className="stat"><span className="muted">Faturamento hoje</span><strong>{formatBRL(today.revenueCents)}</strong></div>
-      </div>
+      {(!store || store.kind === "delivery") && (
+        <div className="stats">
+          <div className="stat"><span className="muted">Pedidos hoje</span><strong>{today.orders}</strong></div>
+          <div className="stat"><span className="muted">Faturamento hoje</span><strong>{formatBRL(today.revenueCents)}</strong></div>
+        </div>
+      )}
 
       <div className="panel" style={{ marginTop: 12 }}>
         <p style={{ marginTop: 0 }}>Para o celular avisar como um aplicativo, instale esta página na tela inicial e ative os alertas.</p>
@@ -185,12 +203,14 @@ function AdminHome({ onLogout }: { onLogout: () => void }) {
       </div>
 
       <div className="tabs">
-        <button className={tab === "pedidos" ? "active" : ""} onClick={() => setTab("pedidos")}>Pedidos</button>
-        <button className={tab === "cardapio" ? "active" : ""} onClick={() => setTab("cardapio")}>Cardápio</button>
+        {(!store || store.kind === "delivery") && <button className={tab === "pedidos" ? "active" : ""} onClick={() => setTab("pedidos")}>Pedidos</button>}
+        <button className={tab === "cardapio" ? "active" : ""} onClick={() => setTab("cardapio")}>{store?.kind === "reservations" ? "Quartos" : store?.kind === "appointments" ? "Serviços" : "Cardápio"}</button>
         <button className={tab === "loja" ? "active" : ""} onClick={() => setTab("loja")}>Loja</button>
       </div>
 
-      {tab === "pedidos" && (
+      {store && store.kind !== "delivery" && <InboxAdmin slug={slug} kind={store.kind} />}
+
+      {(!store || store.kind === "delivery") && tab === "pedidos" && (
         <>
           {orders.length === 0 && <p className="muted">Nenhum pedido ainda.</p>}
           {orders.map((order) => (
@@ -206,8 +226,9 @@ function AdminHome({ onLogout }: { onLogout: () => void }) {
         </>
       )}
 
-      {tab === "cardapio" && <MenuAdmin />}
-      {tab === "loja" && <StoreAdmin />}
+      {(!store || store.kind === "delivery") && tab === "cardapio" && <MenuAdmin slug={slug} />}
+      {store && store.kind !== "delivery" && tab === "cardapio" && <CatalogAdmin slug={slug} kind={store.kind} />}
+      {tab === "loja" && <StoreAdmin slug={slug} />}
 
       {selected && (
         <>
@@ -256,7 +277,7 @@ function AdminHome({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-function MenuAdmin() {
+function MenuAdmin({ slug }: { slug: string }) {
   const [categories, setCategories] = useState<{ id: number; name: string; active: boolean }[]>([]);
   const [menu, setMenu] = useState<MenuCategory[]>([]);
   const [message, setMessage] = useState("");
@@ -264,19 +285,18 @@ function MenuAdmin() {
   const [draft, setDraft] = useState({ name: "", description: "", price: "", categoryId: "", photoUrl: "" });
 
   async function load() {
-    const res = await fetch("/api/admin/menu");
+    const res = await fetch(`/api/loja/${slug}/admin/menu`);
     const payload = await res.json() as { categories: { id: number; name: string; active: boolean }[]; menu: MenuCategory[] };
     setCategories(payload.categories);
     setMenu(payload.menu);
   }
 
-  useEffect(() => { load().catch(() => setMessage("Não foi possível abrir o cardápio.")); }, []);
+  useEffect(() => { load().catch(() => setMessage("Não foi possível abrir o cardápio.")); }, [slug]);
 
   async function addCategory(event: FormEvent) {
     event.preventDefault();
-    await fetch("/api/admin/menu", {
+    await csrfFetch(`/api/loja/${slug}/admin/menu`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "category", name: newCategory }),
     });
     setNewCategory("");
@@ -286,9 +306,8 @@ function MenuAdmin() {
   async function addItem(event: FormEvent) {
     event.preventDefault();
     const priceCents = parseMoneyToCents(draft.price);
-    const res = await fetch("/api/admin/menu", {
+    const res = await csrfFetch(`/api/loja/${slug}/admin/menu`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         kind: "item",
         name: draft.name,
@@ -307,7 +326,7 @@ function MenuAdmin() {
   async function upload(file: File, apply: (url: string) => void) {
     const form = new FormData();
     form.set("file", file);
-    const res = await fetch("/api/admin/upload", { method: "POST", body: form });
+    const res = await csrfFetch(`/api/loja/${slug}/admin/upload`, { method: "POST", body: form });
     const payload = await res.json() as { url?: string; error?: string };
     if (!res.ok || !payload.url) {
       setMessage(payload.error || "Falha no envio da foto.");
@@ -350,12 +369,12 @@ function MenuAdmin() {
           <div className="row-actions" style={{ justifyContent: "space-between" }}>
             <h2 style={{ margin: 0 }}>{category.name}</h2>
             <button className="ghost" onClick={async () => {
-              await fetch(`/api/admin/menu/${category.id}?kind=category`, { method: "DELETE" });
+              await csrfFetch(`/api/loja/${slug}/admin/menu/${category.id}?kind=category`, { method: "DELETE" });
               await load();
             }}>Apagar categoria</button>
           </div>
           {category.items.map((item) => (
-            <ItemEditor key={item.id} item={item} categories={categories} onSaved={load} onUpload={upload} />
+            <ItemEditor key={item.id} slug={slug} item={item} categories={categories} onSaved={load} onUpload={upload} />
           ))}
         </section>
       ))}
@@ -364,8 +383,9 @@ function MenuAdmin() {
 }
 
 function ItemEditor({
-  item, categories, onSaved, onUpload,
+  slug, item, categories, onSaved, onUpload,
 }: {
+  slug: string;
   item: MenuCategory["items"][number];
   categories: { id: number; name: string }[];
   onSaved: () => Promise<void>;
@@ -405,9 +425,8 @@ function ItemEditor({
       </label>
       <div className="row-actions" style={{ marginTop: 10 }}>
         <button className="primary" onClick={async () => {
-          await fetch(`/api/admin/menu/${item.id}`, {
+          await csrfFetch(`/api/loja/${slug}/admin/menu/${item.id}`, {
             method: "PATCH",
-            headers: { "content-type": "application/json" },
             body: JSON.stringify({
               name, description, priceCents: parseMoneyToCents(price), photoUrl, categoryId: Number(categoryId), addons: addonText,
             }),
@@ -415,15 +434,14 @@ function ItemEditor({
           await onSaved();
         }}>Salvar</button>
         <button className="ghost" onClick={async () => {
-          await fetch(`/api/admin/menu/${item.id}`, {
+          await csrfFetch(`/api/loja/${slug}/admin/menu/${item.id}`, {
             method: "PATCH",
-            headers: { "content-type": "application/json" },
             body: JSON.stringify({ available: !item.available }),
           });
           await onSaved();
         }}>{item.available ? "Pausar item" : "Reativar item"}</button>
         <button className="danger" onClick={async () => {
-          await fetch(`/api/admin/menu/${item.id}`, { method: "DELETE" });
+          await csrfFetch(`/api/loja/${slug}/admin/menu/${item.id}`, { method: "DELETE" });
           await onSaved();
         }}>Apagar</button>
       </div>
@@ -431,13 +449,13 @@ function ItemEditor({
   );
 }
 
-function StoreAdmin() {
+function StoreAdmin({ slug }: { slug: string }) {
   const [store, setStore] = useState<StoreSettings | null>(null);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    fetch("/api/admin/settings").then((res) => res.json()).then(setStore).catch(() => setMessage("Não foi possível abrir os dados da loja."));
-  }, []);
+    fetch(`/api/loja/${slug}/admin/settings`).then((res) => res.json()).then(setStore).catch(() => setMessage("Não foi possível abrir os dados da loja."));
+  }, [slug]);
 
   if (!store) return <p>{message || "Carregando…"}</p>;
 
@@ -448,9 +466,8 @@ function StoreAdmin() {
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!store) return;
-    const res = await fetch("/api/admin/settings", {
+    const res = await csrfFetch(`/api/loja/${slug}/admin/settings`, {
       method: "PUT",
-      headers: { "content-type": "application/json" },
       body: JSON.stringify(store),
     });
     const payload = await res.json() as { error?: string };
@@ -460,7 +477,7 @@ function StoreAdmin() {
   async function upload(file: File, key: "logoUrl" | "coverUrl") {
     const form = new FormData();
     form.set("file", file);
-    const res = await fetch("/api/admin/upload", { method: "POST", body: form });
+    const res = await csrfFetch(`/api/loja/${slug}/admin/upload`, { method: "POST", body: form });
     const payload = await res.json() as { url?: string; error?: string };
     if (payload.url) set(key, payload.url);
     else setMessage(payload.error || "Falha no envio.");
@@ -512,6 +529,119 @@ function StoreAdmin() {
 
 function setHours(hours: Hours, key: string, day: Hours[string], apply: (hours: Hours) => void) {
   apply({ ...hours, [key]: day });
+}
+
+function InboxAdmin({ slug, kind }: { slug: string; kind: StoreSettings["kind"] }) {
+  const [items, setItems] = useState<Record<string, unknown>[]>([]);
+  const known = useRef<Set<number> | null>(null);
+
+  async function load() {
+    const res = await fetch(`/api/loja/${slug}/admin/inbox`);
+    const payload = await res.json() as { items: Record<string, unknown>[] };
+    const ids = new Set(payload.items.map((item) => Number(item.id)));
+    if (known.current) {
+      const fresh = payload.items.filter((item) => !known.current?.has(Number(item.id)) && item.status === "pendente");
+      if (fresh.length > 0) {
+        const audio = new Audio("/notify.wav");
+        audio.play().catch(() => undefined);
+        if (Notification.permission === "granted") {
+          new Notification(kind === "reservations" ? "Nova reserva" : "Novo agendamento", { icon: "/icon-192.png" });
+        }
+      }
+    }
+    known.current = ids;
+    setItems(payload.items ?? []);
+  }
+
+  useEffect(() => {
+    load().catch(() => undefined);
+    const timer = window.setInterval(() => { load().catch(() => undefined); }, 4000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug]);
+
+  async function setStatus(id: number, status: string) {
+    await csrfFetch(`/api/loja/${slug}/admin/inbox`, { method: "PATCH", body: JSON.stringify({ id, status }) });
+    await load();
+  }
+
+  return (
+    <>
+      {items.length === 0 && <p className="muted">Nenhum pedido ainda.</p>}
+      {items.map((item) => (
+        <article className="panel order-card" key={String(item.id)}>
+          <strong>{String(item.customer_name)}</strong>
+          <span className="muted">{formatBrazilPhone(String(item.customer_phone))} · {kind === "reservations" ? RESERVATION_LABEL[item.status as keyof typeof RESERVATION_LABEL] : APPOINTMENT_LABEL[item.status as keyof typeof APPOINTMENT_LABEL]}</span>
+          <span>{kind === "reservations" ? `${item.room_name} · ${formatDay(String(item.check_in))} a ${formatDay(String(item.check_out))}` : `${item.service_name} · ${formatWhen(String(item.starts_at))}`}</span>
+          {item.status === "pendente" && (
+            <div className="row-actions">
+              <button className="primary" onClick={() => setStatus(Number(item.id), kind === "reservations" ? "confirmada" : "confirmado")}>Confirmar</button>
+              <button className="danger" onClick={() => setStatus(Number(item.id), kind === "reservations" ? "recusada" : "recusado")}>Recusar</button>
+            </div>
+          )}
+        </article>
+      ))}
+    </>
+  );
+}
+
+function CatalogAdmin({ slug, kind }: { slug: string; kind: StoreSettings["kind"] }) {
+  const [rooms, setRooms] = useState<RoomType[]>([]);
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [professionals, setProfessionals] = useState<Professional[]>([]);
+  const [name, setName] = useState("");
+  const [price, setPrice] = useState("");
+
+  async function load() {
+    const res = await fetch(`/api/loja/${slug}/admin/catalog`);
+    const payload = await res.json() as { rooms?: RoomType[]; services?: ServiceItem[]; professionals?: Professional[] };
+    setRooms(payload.rooms ?? []);
+    setServices(payload.services ?? []);
+    setProfessionals(payload.professionals ?? []);
+  }
+
+  useEffect(() => { load().catch(() => undefined); }, [slug]);
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    await csrfFetch(`/api/loja/${slug}/admin/catalog`, {
+      method: "POST",
+      body: JSON.stringify({ name, priceCents: parseMoneyToCents(price) ?? 0, durationMinutes: 30, capacity: 2, quantity: 1 }),
+    });
+    setName("");
+    setPrice("");
+    await load();
+  }
+
+  return (
+    <>
+      <form className="panel" onSubmit={add}>
+        <h2>{kind === "reservations" ? "Novo quarto" : "Novo serviço"}</h2>
+        <label className="field"><span>Nome</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="field"><span>Preço de exemplo</span><input value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+        <button className="primary" style={{ marginTop: 10 }}>Adicionar</button>
+      </form>
+      {(kind === "reservations" ? rooms : services).map((item) => (
+        <article className="panel" key={item.id}>
+          <strong>{item.name}</strong>
+          <div className="muted">{formatBRL(item.priceCents)}</div>
+        </article>
+      ))}
+      {kind === "appointments" && professionals.map((pro) => (
+        <article className="panel" key={pro.id}><strong>{pro.name}</strong></article>
+      ))}
+    </>
+  );
+}
+
+function formatDay(value: string) {
+  const [year, month, day] = value.slice(0, 10).split("-");
+  return day && month && year ? `${day}/${month}/${year}` : value;
+}
+
+function formatWhen(value: string) {
+  const [day, time] = value.split("T");
+  return `${formatDay(day)}${time ? ` às ${time}` : ""}`;
 }
 
 function urlBase64ToUint8Array(base64String: string) {

@@ -13,9 +13,9 @@ const body = Nunito_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Sabor da Chapada — peça pelo celular",
-  description: "Cardápio, pedido e acompanhamento da Sabor da Chapada. Entrega e retirada no interior da Bahia.",
-  applicationName: "Sabor da Chapada",
+  title: "Pedidos, reservas e agendamentos",
+  description: "Plataforma para o cliente pedir, reservar ou agendar no próprio site, com painel e aviso para o dono.",
+  applicationName: "Pedidos da loja",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
