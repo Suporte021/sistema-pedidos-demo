@@ -3,6 +3,12 @@ import test from "node:test";
 
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
 
+function addMinutes(time, minutes) {
+  const [hour, minute] = time.split(":").map(Number);
+  const total = hour * 60 + minute + minutes;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
 async function request(path, { method = "GET", body, cookie } = {}) {
   const headers = { Origin: BASE };
   if (cookie) headers.Cookie = cookie;
@@ -42,7 +48,13 @@ test("appointment overlap uses duration and rejects a raced duplicate", async ()
   const cut = catalog.payload.services.find((item) => item.name === "Corte masculino");
   const beard = catalog.payload.services.find((item) => item.name === "Barba");
   const professionalId = catalog.payload.professionals[0].id;
-  const date = "2027-02-03";
+  const date = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+
+  const openSlots = await request(`/api/loja/allstar-barbearia/appointments?date=${date}&serviceId=${cut.id}&professionalId=${professionalId}`);
+  const start = openSlots.payload.slots.find((slot) => slot.endsWith(":00") && openSlots.payload.slots.includes(addMinutes(slot, 30)));
+  assert.ok(start, `sem horário livre em ${date}`);
+  const overlapTime = addMinutes(start, 30);
+  const afterTime = addMinutes(start, 60);
 
   const cookie = await csrfCookie();
   const first = await request("/api/loja/allstar-barbearia/appointments", {
@@ -52,7 +64,7 @@ test("appointment overlap uses duration and rejects a raced duplicate", async ()
       serviceId: cut.id,
       professionalId,
       date,
-      time: "10:00",
+      time: start,
       customerName: "Cliente Teste",
       customerPhone: "74999990201",
     },
@@ -60,8 +72,8 @@ test("appointment overlap uses duration and rejects a raced duplicate", async ()
   assert.equal(first.status, 201, JSON.stringify(first.payload));
 
   const slots = await request(`/api/loja/allstar-barbearia/appointments?date=${date}&serviceId=${beard.id}&professionalId=${professionalId}`);
-  assert.equal(slots.payload.slots.includes("10:30"), false);
-  assert.equal(slots.payload.slots.includes("11:00"), true);
+  assert.equal(slots.payload.slots.includes(overlapTime), false);
+  assert.equal(slots.payload.slots.includes(afterTime), true);
 
   const overlap = await request("/api/loja/allstar-barbearia/appointments", {
     method: "POST",
@@ -70,7 +82,7 @@ test("appointment overlap uses duration and rejects a raced duplicate", async ()
       serviceId: beard.id,
       professionalId,
       date,
-      time: "10:30",
+      time: overlapTime,
       customerName: "Cliente Sobreposto",
       customerPhone: "74999990202",
     },
@@ -86,7 +98,7 @@ test("appointment overlap uses duration and rejects a raced duplicate", async ()
         serviceId: beard.id,
         professionalId,
         date,
-        time: "16:00",
+        time: afterTime,
         customerName: `Corrida ${index}`,
         customerPhone: `7499999021${index}`,
       },
