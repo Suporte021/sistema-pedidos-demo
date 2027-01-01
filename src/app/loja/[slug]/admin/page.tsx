@@ -1,10 +1,12 @@
-import { Suspense } from "react";
-import { AdminGate } from "@/components/admin-gate";
+import { notFound } from "next/navigation";
+import { AdminApp } from "@/components/admin-app";
+import { getStoreBySlug } from "@/lib/store";
 
-export default function StoreAdminPage() {
-  return (
-    <Suspense fallback={<main className="admin"><p>Abrindo o painel…</p></main>}>
-      <AdminGate />
-    </Suspense>
-  );
+export const instant = false;
+
+export default async function StoreAdminPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const store = await getStoreBySlug(slug);
+  if (!store) notFound();
+  return <AdminApp slug={slug} />;
 }
