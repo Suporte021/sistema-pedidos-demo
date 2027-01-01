@@ -1,7 +1,7 @@
 {
-  "name": "Sabor da Chapada",
-  "short_name": "Sabor",
-  "description": "Pedidos da Sabor da Chapada",
+  "name": "Painel da loja",
+  "short_name": "Painel",
+  "description": "Pedidos, reservas e agendamentos",
   "start_url": "/admin",
   "scope": "/",
   "display": "standalone",

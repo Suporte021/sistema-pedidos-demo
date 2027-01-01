@@ -1,12 +1,19 @@
+export type StoreKind = "delivery" | "reservations" | "appointments";
+
 export type HoursDay = {
   closed?: boolean;
   open?: string;
   close?: string;
+  open2?: string;
+  close2?: string;
 };
 
 export type Hours = Record<string, HoursDay>;
 
 export type StoreSettings = {
+  id: number;
+  slug: string;
+  kind: StoreKind;
   name: string;
   tagline: string;
   logoUrl: string;
@@ -17,11 +24,14 @@ export type StoreSettings = {
   phone: string;
   address: string;
   city: string;
+  instagram: string;
   deliveryFeeCents: number;
   minOrderCents: number;
   isOpen: boolean;
   hours: Hours;
+  hoursNote: string;
   pixKey: string;
+  slotMinutes: number;
   openNow: boolean;
   hoursLabel: string;
 };
@@ -108,3 +118,48 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
 };
 
 export const STATUS_FLOW: OrderStatus[] = ["recebido", "em_preparo", "saiu_para_entrega", "entregue"];
+
+export type ReservationStatus = "pendente" | "confirmada" | "recusada" | "cancelada";
+export type AppointmentStatus = "pendente" | "confirmado" | "recusado" | "cancelado" | "concluido";
+
+export const RESERVATION_LABEL: Record<ReservationStatus, string> = {
+  pendente: "Aguardando confirmação",
+  confirmada: "Confirmada",
+  recusada: "Recusada",
+  cancelada: "Cancelada",
+};
+
+export const APPOINTMENT_LABEL: Record<AppointmentStatus, string> = {
+  pendente: "Aguardando confirmação",
+  confirmado: "Confirmado",
+  recusado: "Recusado",
+  cancelado: "Cancelado",
+  concluido: "Concluído",
+};
+
+export type RoomType = {
+  id: number;
+  name: string;
+  description: string;
+  priceCents: number;
+  capacity: number;
+  quantity: number;
+  photoUrl: string;
+  available: boolean;
+};
+
+export type ServiceItem = {
+  id: number;
+  name: string;
+  description: string;
+  durationMinutes: number;
+  priceCents: number;
+  photoUrl: string;
+  available: boolean;
+};
+
+export type Professional = {
+  id: number;
+  name: string;
+  active: boolean;
+};

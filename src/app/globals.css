@@ -307,6 +307,7 @@ a { color: inherit; }
   max-width: 640px;
   margin: 0 auto;
   padding: 24px 16px 48px;
+  min-height: 100vh;
 }
 .track-card {
   background: rgba(255,248,239,0.9);
@@ -371,6 +372,9 @@ a { color: inherit; }
   padding: 10px 12px;
   margin-bottom: 12px;
 }
+.store-list { display: grid; gap: 10px; margin-top: 16px; }
+.store-link { display: grid; gap: 4px; text-decoration: none; }
+.item-card.picked { outline: 2px solid var(--brand); }
 
 @media (min-width: 760px) {
   .item-grid { grid-template-columns: 1fr 1fr; }

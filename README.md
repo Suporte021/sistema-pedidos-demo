@@ -1,31 +1,29 @@
-# Sabor da Chapada — pedidos online
+# Plataforma de pedidos, reservas e agendamentos
 
-Sistema de pedidos para restaurante pequeno, no estilo de um cardápio digital com sacola, checkout e painel do dono. A loja de demonstração se chama **Sabor da Chapada** e fica em Morro do Chapéu, no interior da Bahia. O mesmo sistema serve para outro restaurante: o dono troca nome, fotos, cores, horário, taxa e cardápio no painel.
+Este sistema deixa o cliente pedir, reservar ou agendar **no próprio site**, pelo celular. O dono vê o pedido no painel, recebe aviso com som e pode instalar o painel como aplicativo. O WhatsApp continua disponível, mas só como extra.
+
+Cada negócio tem a própria página, por exemplo `/loja/sabor-da-chapada`, com nome, fotos, cores, contato e horário. A Sabor da Chapada continua funcionando como uma dessas lojas.
 
 ## O que o cliente ganha
 
-- Cardápio no celular, com foto, descrição, preço, adicionais e observação.
-- Pedido sem cadastro: nome, WhatsApp, entrega ou retirada, endereço completo, pagamento e troco.
-- Confirmação com número do pedido e acompanhamento: recebido, em preparo, saiu para entrega, entregue.
-- Botão de WhatsApp com o pedido já escrito, caso a loja prefira confirmar por mensagem.
+- Cardápio, reserva ou agenda no celular, sem precisar ficar só no WhatsApp.
+- Acompanhamento ao vivo: o status muda na página do pedido.
+- Dá para instalar a página na tela inicial.
 
-## O que o restaurante ganha
+## O que o negócio ganha
 
-- Pedido organizado, com endereço, forma de pagamento e troco. Menos erro do que anotar no WhatsApp.
-- Aviso de pedido novo no navegador ou no celular, com som. Dá para instalar o painel na tela inicial.
-- Cardápio e preços atualizados pelo próprio dono, sem refazer o site.
-- Resumo do dia: quantidade de pedidos e faturamento.
-- Um link só para mandar no Instagram, no status e para os clientes.
+- Pedido organizado, com endereço, pagamento e troco.
+- Aviso de pedido novo no painel, com som e notificação.
+- O dono atualiza cardápio, quartos ou serviços sem refazer o site.
+- Um link só para mandar no Instagram e para os clientes.
 
-## Tecnologia
+## Tipos de loja
 
-- **Next.js** (React) para as páginas e a API.
-- **TypeScript**, HTML e CSS.
-- **PostgreSQL** quando existe `DATABASE_URL`. Sem essa variável, o sistema grava em SQLite, em `data/sabor.sqlite`, e carrega o cardápio de demonstração ao ligar.
-- No plano gratuito do Render o disco não é permanente: pedidos e alterações do painel somem quando o serviço reinicia, a menos que `DATABASE_URL` aponte para um Postgres.
-- **PWA**: o painel pode ser instalado no celular e receber notificação de pedido novo.
+1. **Pedidos**: restaurante, pizzaria, lanchonete. O cliente monta a sacola e envia o pedido.
+2. **Reservas**: pousada. O cliente escolhe o quarto, as datas e o número de hóspedes. O dono confirma ou recusa.
+3. **Agendamentos**: barbearia, pet shop. O cliente escolhe o serviço, o profissional se quiser, a data e o horário. O mesmo horário não é marcado duas vezes.
 
-A interface está em português. Quem já mexe com HTML, CSS e JavaScript consegue ler o código; o Python não é necessário para usar ou publicar.
+Os cardápios, diárias e preços das lojas de demonstração são **exemplos**.
 
 ## Como rodar no computador
 
@@ -34,46 +32,59 @@ npm install
 npm run dev
 ```
 
-Abra `http://localhost:3000` para o cardápio e `http://localhost:3000/admin` para o painel.
+- Página inicial: `http://localhost:3000`
+- Loja: `http://localhost:3000/loja/sabor-da-chapada`
+- Painel da loja: `http://localhost:3000/loja/sabor-da-chapada/admin`
+- Painel da plataforma: `http://localhost:3000/admin`
 
-Neste computador, fora de produção, a senha local do painel é `sabor-local`. Em produção a senha vem só da variável `ADMIN_PASSWORD`. Ela não fica escrita no código.
+Neste computador, fora do site publicado:
 
-## Como personalizar para outro cliente
+- Painel da plataforma: usuário `admin`, senha `sabor-local`
+- Sabor da Chapada: usuário `dono`, senha `sabor-local`
+- Outras lojas de demonstração: usuário `dono`, senha `loja-local`
 
-1. Entre no painel.
-2. Em **Loja**, troque nome, frase, logo, capa, cores, WhatsApp, endereço, taxa de entrega, pedido mínimo, chave Pix, horário e o botão de aberto/fechado.
-3. Em **Cardápio**, crie categorias e itens, envie fotos, mude preços e pause o que acabou.
-4. Em cada item, os adicionais ficam um por linha, no formato `nome|preço`, por exemplo `Bacon|5,00`.
-5. Troque o WhatsApp de demonstração `5574988880000` pelo número real da loja. Sem isso, o botão de WhatsApp não chega no restaurante.
+No site publicado as senhas vêm só das variáveis de ambiente e do banco. Elas não ficam escritas no código.
 
-As fotos de demonstração são imagens livres do Unsplash, guardadas em `public/food`.
+## Como adicionar uma loja nova
 
-## Painel
+1. Entre em `/admin` com o usuário de super-admin.
+2. Preencha nome, endereço curto (só letras minúsculas e hífen) e o tipo.
+3. O sistema mostra a senha da loja **uma vez**. Anote e passe para o dono.
+4. O dono entra em `/loja/endereco-curto/admin`, troca os dados e cadastra o cardápio, os quartos ou os serviços.
+5. No site de vitrine, o botão principal aponta para `/loja/endereco-curto`.
 
-- Lista de pedidos ao vivo, com som e notificação.
-- Detalhe do pedido, mudança de status e marcação de pago.
-- Resumo de pedidos e faturamento do dia, no horário da Bahia.
+Se a senha se perder, o super-admin gera outra no mesmo painel.
 
-## Publicação no Render
+## Senhas e variáveis
 
-O arquivo `render.yaml` descreve um Web Service gratuito.
+Estas variáveis ficam no Render, em Environment. Não coloque senha no código.
 
-1. Envie este repositório para o GitHub.
-2. No Render, crie um Web Service a partir desse repositório, ou aplique o Blueprint.
-3. Build command: `npm ci --include=dev && npm run build`
-4. Start command: `npm start`
-5. O processo escuta `0.0.0.0` na porta da variável `PORT`.
-6. Node: `24.24.0`, também indicado em `.node-version`.
-
-Variáveis:
-
-- `ADMIN_PASSWORD`: obrigatória em produção. É a senha do painel em `/admin`. No Blueprint o Render gera um valor; copie-o em Environment e troque se quiser. Não coloque a senha no código.
-- `DATABASE_URL`: opcional. Se estiver preenchida com um Postgres, o sistema usa esse banco e guarda pedidos entre reinícios. Se estiver vazia, usa SQLite e recria o cardápio de demonstração quando o arquivo não existe.
+- `DATABASE_URL`: Postgres, de preferência Neon com `sslmode=require`. Sem ela, o sistema usa SQLite só para teste. No plano gratuito do Render o disco some quando o serviço reinicia.
+- `ADMIN_PASSWORD`: senha antiga do painel. Continua valendo como senha do super-admin se `SUPER_ADMIN_PASSWORD` estiver vazia. Também vira a senha inicial da Sabor da Chapada na primeira vez.
+- `SUPER_ADMIN_USER`: usuário do painel da plataforma. Se vazio, o sistema usa `admin`.
+- `SUPER_ADMIN_PASSWORD`: senha do super-admin.
+- `SESSION_SECRET`: segredo para manter o login. Se vazio, o sistema gera um e guarda no banco.
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT`: chaves da notificação no celular. Sem elas, no computador o sistema gera chaves locais. No site publicado, cadastre as três.
+- `STORE_SEED_PASSWORD`: opcional. Se preenchida, as lojas de demonstração nascem com essa senha. Se vazia no site publicado, o super-admin gera a senha de cada loja.
 - `NODE_VERSION`: `24.24.0`
 - `PORT`: o Render define sozinho.
 
-Sem Postgres, use o SQLite só para demonstração. O plano gratuito do Render apaga o disco a cada deploy ou reinício.
+A senha de cada loja fica no banco, embaralhada. O sistema não mostra a senha antiga. Para trocar, use **Gerar nova senha** no painel da plataforma.
 
-## Publicação
+## Publicação no Render
 
-Quando há Postgres, pedidos, cardápio e fotos enviadas pelo painel ficam no banco. O disco do servidor não é usado para guardar esses dados.
+O arquivo `render.yaml` descreve um Web Service. Use o serviço que já existe. Não crie outro.
+
+1. Build: `npm ci --include=dev && npm run build`
+2. Start: `npm start`
+3. O processo escuta `0.0.0.0` na porta `PORT`.
+4. Cadastre `DATABASE_URL` do Neon antes de usar de verdade.
+5. Cadastre as chaves VAPID e as senhas do super-admin.
+
+Sem Postgres, pedidos e alterações somem no próximo deploy.
+
+## Tecnologia
+
+- Next.js, React e TypeScript
+- PostgreSQL quando existe `DATABASE_URL`; SQLite só se ela estiver vazia
+- As tabelas são criadas sozinhas ao ligar o sistema
