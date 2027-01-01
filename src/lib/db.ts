@@ -100,7 +100,8 @@ function rewriteSqlite(text: string, params: unknown[]): { sql: string; params: 
     .replace(/now\(\) - interval '2 minutes'/g, "datetime('now', '-2 minutes')")
     .replace(/now\(\) - interval '15 minutes'/g, "datetime('now', '-15 minutes')")
     .replace(/now\(\) - interval '2 days'/g, "datetime('now', '-2 days')")
-    .replace(/\bnow\(\)/g, "datetime('now')");
+    .replace(/\bnow\(\)/g, "datetime('now')")
+    .replace(/\s+for update\b/gi, "");
 
   const expanded: unknown[] = [];
   sql = sql.replace(/=\s*any\(\$(\d+)::int\[\]\)/gi, (_match, rawIndex: string) => {

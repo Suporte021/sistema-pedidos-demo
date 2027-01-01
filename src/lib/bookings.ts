@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { sql } from "./db";
+import { sql, withTransaction, type SqlClient } from "./db";
 import { isWithinHours } from "./hours";
+import { slotIsFree, type BusyBlock } from "./overlap";
 import { normalizeBrazilPhone, whatsappLink } from "./phone";
 import type { AppointmentStatus, Professional, ReservationStatus, RoomType, ServiceItem, StoreSettings } from "./types";
 
@@ -172,19 +173,29 @@ export async function availableSlots(store: StoreSettings, date: string, service
   const service = services.find((item) => item.id === serviceId);
   if (!service) throw new Error("Escolha um serviço.");
   const slots = slotList(store, date, service.durationMinutes);
-  const taken = await sql<{ starts_at: string; professional_id: number | null; duration_minutes: number }>(
+  const taken = await loadBusy(sql, store.id, date);
+  return slots.filter((slot) => slotIsFree(
+    { startsAt: `${date}T${slot}`, durationMinutes: service.durationMinutes, professionalId: professionalId ?? null },
+    taken,
+  ));
+}
+
+async function loadBusy(
+  query: typeof sql | SqlClient["query"],
+  storeId: number,
+  date: string,
+): Promise<BusyBlock[]> {
+  const rows = await query<{ starts_at: string; professional_id: number | null; duration_minutes: number }>(
     `select starts_at, professional_id, duration_minutes from appointments
      where store_id = $1 and starts_at like $2 and status in ('pendente', 'confirmado')`,
-    [store.id, `${date}%`],
+    [storeId, `${date}%`],
   );
-  return slots.filter((slot) => {
-    const start = `${date}T${slot}`;
-    return !taken.some((row) => {
-      if (professionalId && row.professional_id && row.professional_id !== professionalId) return false;
-      if (!professionalId && row.professional_id) return false;
-      return row.starts_at === start;
-    });
-  });
+  const list = Array.isArray(rows) ? rows : rows.rows;
+  return list.map((row) => ({
+    startsAt: row.starts_at,
+    durationMinutes: Number(row.duration_minutes),
+    professionalId: row.professional_id == null ? null : Number(row.professional_id),
+  }));
 }
 
 export async function createAppointment(store: StoreSettings, input: Record<string, unknown>) {
@@ -217,29 +228,27 @@ export async function createAppointment(store: StoreSettings, input: Record<stri
     if (!pros[0] || !pros[0].active) throw new Error("Profissional indisponível.");
     professionalName = pros[0].name;
   }
-  const free = await availableSlots(store, date, service.id, professionalId);
-  if (!free.includes(time)) throw new Error("Esse horário acabou de ser ocupado. Escolha outro.");
   const startsAt = `${date}T${time}`;
-  const clash = professionalId
-    ? await sql<{ id: number }>(
-      `select id from appointments
-       where store_id = $1 and starts_at = $2 and professional_id = $3 and status in ('pendente', 'confirmado')`,
-      [store.id, startsAt, professionalId],
-    )
-    : await sql<{ id: number }>(
-      `select id from appointments
-       where store_id = $1 and starts_at = $2 and professional_id is null and status in ('pendente', 'confirmado')`,
-      [store.id, startsAt],
-    );
-  if (clash[0]) throw new Error("Esse horário acabou de ser ocupado. Escolha outro.");
+  const allowed = slotList(store, date, service.duration_minutes);
+  if (!allowed.includes(time)) throw new Error("Esse horário não está disponível.");
   const publicToken = token();
-  await sql(
-    `insert into appointments (
-      store_id, public_token, customer_name, customer_phone, service_id, service_name,
-      professional_id, professional_name, starts_at, duration_minutes, notes
-    ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [store.id, publicToken, customerName, phone, service.id, service.name, professionalId, professionalName, startsAt, service.duration_minutes, clean(input.notes, 240)],
-  );
+  await withTransaction(async (client) => {
+    await client.query("select id from stores where id = $1 for update", [store.id]);
+    const taken = await loadBusy(client.query.bind(client), store.id, date);
+    if (!slotIsFree(
+      { startsAt, durationMinutes: Number(service.duration_minutes), professionalId },
+      taken,
+    )) {
+      throw new Error("Esse horário acabou de ser ocupado. Escolha outro.");
+    }
+    await client.query(
+      `insert into appointments (
+        store_id, public_token, customer_name, customer_phone, service_id, service_name,
+        professional_id, professional_name, starts_at, duration_minutes, notes
+      ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [store.id, publicToken, customerName, phone, service.id, service.name, professionalId, professionalName, startsAt, service.duration_minutes, clean(input.notes, 240)],
+    );
+  });
   return { token: publicToken };
 }
 
