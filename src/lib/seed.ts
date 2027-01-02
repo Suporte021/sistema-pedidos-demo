@@ -24,11 +24,7 @@ export async function seedPlatform(): Promise<void> {
   for (const store of DEMO_STORES) {
     const existing = await sql<{ id: number }>("select id from stores where slug = $1", [store.slug]);
     if (existing[0]) {
-      await sql(
-        `update stores set whatsapp = $2, phone = $3, address = $4, city = $5, instagram = $6, updated_at = now()
-         where id = $1`,
-        [existing[0].id, store.whatsapp, store.phone, store.address, store.city, store.instagram],
-      );
+      await seedMissingCatalog(existing[0].id, store);
       continue;
     }
     const password = seedPassword();
@@ -61,9 +57,21 @@ export async function seedPlatform(): Promise<void> {
         password ? hashPassword(password) : "",
       ],
     );
-    const storeId = inserted[0].id;
-    if (store.catalog) await seedCatalog(storeId, store.catalog);
-    if (store.rooms) {
+    await seedMissingCatalog(inserted[0].id, store);
+  }
+}
+
+async function seedMissingCatalog(storeId: number, store: (typeof DEMO_STORES)[number]): Promise<void> {
+  if (store.catalog) {
+    const categories = await sql<{ count: string }>(
+      "select count(*)::text as count from categories where store_id = $1",
+      [storeId],
+    );
+    if (Number(categories[0]?.count ?? 0) === 0) await seedCatalog(storeId, store.catalog);
+  }
+  if (store.rooms) {
+    const rooms = await sql<{ count: string }>("select count(*)::text as count from rooms where store_id = $1", [storeId]);
+    if (Number(rooms[0]?.count ?? 0) === 0) {
       let order = 1;
       for (const room of store.rooms) {
         await sql(
@@ -74,7 +82,13 @@ export async function seedPlatform(): Promise<void> {
         order += 1;
       }
     }
-    if (store.services) {
+  }
+  if (store.services) {
+    const services = await sql<{ count: string }>(
+      "select count(*)::text as count from services where store_id = $1",
+      [storeId],
+    );
+    if (Number(services[0]?.count ?? 0) === 0) {
       let order = 1;
       for (const service of store.services) {
         await sql(
@@ -85,7 +99,13 @@ export async function seedPlatform(): Promise<void> {
         order += 1;
       }
     }
-    if (store.professionals) {
+  }
+  if (store.professionals) {
+    const professionals = await sql<{ count: string }>(
+      "select count(*)::text as count from professionals where store_id = $1",
+      [storeId],
+    );
+    if (Number(professionals[0]?.count ?? 0) === 0) {
       let order = 1;
       for (const name of store.professionals) {
         await sql(

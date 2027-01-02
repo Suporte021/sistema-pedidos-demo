@@ -10,7 +10,7 @@
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start --hostname 0.0.0.0 --port ${PORT:-3000}",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test tests/overlap.test.mjs tests/appointments.integration.mjs"
+    "test": "node --experimental-strip-types --import ./tests/register-ts.mjs --test tests/overlap.test.mjs tests/seed.test.mjs tests/appointments.integration.mjs"
   },
   "dependencies": {
     "next": "16.5.3",
